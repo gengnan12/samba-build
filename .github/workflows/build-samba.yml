@@ -1,0 +1,79 @@
+name: Build Samba 3.6 for ARMv5
+on:
+  push:
+    branches: [ main ]  # 推送代码到 main 分支时触发编译
+  workflow_dispatch:  # 允许手动触发编译
+
+jobs:
+  build:
+    runs-on: ubuntu-20.04  # 使用 Ubuntu 20.04 作为编译环境
+    steps:
+      # 步骤 1：拉取仓库代码（仅用于加载配置）
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 步骤 2：安装基础依赖
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y build-essential flex bison wget tar gzip
+
+      # 步骤 3：下载 ARMv5 交叉编译工具链（以 OpenWrt 工具链为例）
+      - name: Download ARMv5 toolchain
+        run: |
+          # 下载 OpenWrt 适配 ARMv5 的工具链（uClibc 版本）
+          wget https://archive.openwrt.org/chaos_calmer/15.05.1/ar71xx/generic/OpenWrt-Toolchain-ar71xx-for-mips_24kec+dsp-gcc-4.8-linaro_uClibc-0.9.33.2.tar.bz2
+          # 解压工具链到 /opt 目录
+          sudo tar -xjf OpenWrt-Toolchain-ar71xx-for-mips_24kec+dsp-gcc-4.8-linaro_uClibc-0.9.33.2.tar.bz2 -C /opt/
+          # 将工具链路径添加到环境变量（确保编译器可被找到）
+          echo "/opt/OpenWrt-Toolchain-ar71xx-for-mips_24kec+dsp-gcc-4.8-linaro_uClibc-0.9.33.2/bin" >> $GITHUB_PATH
+
+      # 步骤 4：验证工具链是否可用
+      - name: Verify toolchain
+        run: |
+          # 检查 ARMv5 编译器版本（工具链前缀根据实际情况修改）
+          mipsel-openwrt-linux-uclibc-gcc -v
+
+      # 步骤 5：下载 Samba 3.6 源码
+      - name: Download Samba source
+        run: |
+          wget https://download.samba.org/pub/samba/old-versions/samba-3.6.25.tar.gz
+          tar -xzf samba-3.6.25.tar.gz
+          cd samba-3.6.25/source3
+
+      # 步骤 6：配置 Samba 编译参数（针对 ARMv5 优化）
+      - name: Configure Samba
+        run: |
+          cd samba-3.6.25/source3
+          ./configure \
+            --host=mipsel-openwrt-linux-uclibc \  # 工具链前缀（与步骤 4 对应）
+            --prefix=/tmp/samba-output \          # 编译输出目录
+            --enable-static \                     # 静态编译（减少设备依赖）
+            --disable-shared \
+            --with-uclibc \                       # 适配 uClibc 系统
+            --without-ldap \                      # 禁用不需要的功能
+            --without-ad-dc \
+            --disable-winbind \
+            CFLAGS="-march=armv5te -Os" \         # ARMv5 架构优化
+            LDFLAGS="-static"
+
+      # 步骤 7：编译 Samba（仅编译核心组件 smbd、nmbd）
+      - name: Compile Samba
+        run: |
+          cd samba-3.6.25/source3
+          make smbd nmbd -j4  # 多线程编译，加快速度
+
+      # 步骤 8：检查编译产物架构
+      - name: Check compiled files
+        run: |
+          cd samba-3.6.25/source3/bin
+          file smbd  # 验证是否为 ARMv5 架构
+          file nmbd
+
+      # 步骤 9：上传编译产物（可下载到本地）
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: samba-armv5-binaries
+          path: samba-3.6.25/source3/bin/  # 包含 smbd、nmbd 等文件
+          retention-days: 30  # 产物保留 30 天
